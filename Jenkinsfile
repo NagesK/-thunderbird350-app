@@ -2,7 +2,6 @@ pipeline {
     agent any
 
     stages {
-
         stage('Checkout') {
             steps {
                 echo 'Starting Thunderbird 350 CI Pipeline'
@@ -29,9 +28,15 @@ pipeline {
             }
         }
 
+        stage('Docker Build') {
+            steps {
+                sh 'docker build -t thunderbird350-app:${BUILD_NUMBER} .'
+            }
+        }
+
         stage('Build Success') {
             steps {
-                echo 'Thunderbird 350 CI Pipeline Completed Successfully!'
+                echo 'Thunderbird 350 Docker Image Built Successfully!'
             }
         }
     }
