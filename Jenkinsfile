@@ -2,16 +2,20 @@ pipeline {
     agent any
 
     environment {
-        AWS_REGION = 'ap-south-1'
-        ECR_REGISTRY = '527781200896.dkr.ecr.ap-south-1.amazonaws.com'
+        AWS_REGION     = 'ap-south-1'
+        ECR_REGISTRY   = '527781200896.dkr.ecr.ap-south-1.amazonaws.com'
         ECR_REPOSITORY = 'thunderbird350-app'
+
+        EKS_CLUSTER    = 'thunderbird350-eks'
+        K8S_NAMESPACE  = 'thunderbird350'
+        K8S_DEPLOYMENT = 'thunderbird350-app'
+        K8S_CONTAINER  = 'nginx-app'
     }
 
     stages {
 
         stage('Checkout') {
             steps {
-                echo 'Checking out application source code'
                 checkout scm
             }
         }
@@ -19,13 +23,14 @@ pipeline {
         stage('Verify Environment') {
             steps {
                 sh '''
-                    echo "Checking tools..."
-                    git --version
-                    java -version
-                    docker --version
-                    export PATH=/usr/local/bin:$PATH
-                    aws --version
+                    echo "Checking AWS identity..."
                     aws sts get-caller-identity
+
+                    echo "Checking Docker..."
+                    docker --version
+
+                    echo "Checking kubectl..."
+                    kubectl version --client
                 '''
             }
         }
@@ -33,7 +38,9 @@ pipeline {
         stage('Build Docker Image') {
             steps {
                 sh '''
-                    docker build -t thunderbird350-app:${BUILD_NUMBER} .
+                    docker build \
+                    -t ${ECR_REGISTRY}/${ECR_REPOSITORY}:${BUILD_NUMBER} \
+                    -t ${ECR_REGISTRY}/${ECR_REPOSITORY}:latest .
                 '''
             }
         }
@@ -41,12 +48,8 @@ pipeline {
         stage('Login to AWS ECR') {
             steps {
                 sh '''
-                    export PATH=/usr/local/bin:$PATH
-
-                    aws ecr get-login-password \
-                    --region ${AWS_REGION} | docker login \
-                    --username AWS \
-                    --password-stdin ${ECR_REGISTRY}
+                    aws ecr get-login-password --region ${AWS_REGION} | \
+                    docker login --username AWS --password-stdin ${ECR_REGISTRY}
                 '''
             }
         }
@@ -54,15 +57,34 @@ pipeline {
         stage('Push Image to ECR') {
             steps {
                 sh '''
-                    docker tag thunderbird350-app:${BUILD_NUMBER} \
-                    ${ECR_REGISTRY}/${ECR_REPOSITORY}:${BUILD_NUMBER}
-
-                    docker tag thunderbird350-app:${BUILD_NUMBER} \
-                    ${ECR_REGISTRY}/${ECR_REPOSITORY}:latest
-
                     docker push ${ECR_REGISTRY}/${ECR_REPOSITORY}:${BUILD_NUMBER}
-
                     docker push ${ECR_REGISTRY}/${ECR_REPOSITORY}:latest
+                '''
+            }
+        }
+
+        stage('Deploy to Kubernetes') {
+            steps {
+                sh '''
+                    echo "Updating EKS kubeconfig..."
+
+                    aws eks update-kubeconfig \
+                    --region ${AWS_REGION} \
+                    --name ${EKS_CLUSTER}
+
+                    echo "Updating Kubernetes deployment..."
+
+                    kubectl set image deployment/${K8S_DEPLOYMENT} \
+                    ${K8S_CONTAINER}=${ECR_REGISTRY}/${ECR_REPOSITORY}:${BUILD_NUMBER} \
+                    -n ${K8S_NAMESPACE}
+
+                    echo "Waiting for rollout..."
+
+                    kubectl rollout status deployment/${K8S_DEPLOYMENT} \
+                    -n ${K8S_NAMESPACE} \
+                    --timeout=180s
+
+                    echo "Deployment successful!"
                 '''
             }
         }
@@ -70,17 +92,11 @@ pipeline {
 
     post {
         success {
-            echo 'Thunderbird 350 CI/CD pipeline completed successfully!'
+            echo 'Thunderbird 350 CI/CD Pipeline completed successfully!'
         }
 
         failure {
-            echo 'Pipeline failed. Check Jenkins console output.'
-        }
-
-        always {
-            sh '''
-                docker logout ${ECR_REGISTRY} || true
-            '''
+            echo 'Thunderbird 350 CI/CD Pipeline failed!'
         }
     }
 }
