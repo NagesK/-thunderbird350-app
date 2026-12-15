@@ -1,53 +1,86 @@
 pipeline {
     agent any
 
+    environment {
+        AWS_REGION = 'ap-south-1'
+        ECR_REGISTRY = '527781200896.dkr.ecr.ap-south-1.amazonaws.com'
+        ECR_REPOSITORY = 'thunderbird350-app'
+    }
+
     stages {
+
         stage('Checkout') {
             steps {
-                echo 'Starting Thunderbird 350 CI Pipeline'
+                echo 'Checking out application source code'
                 checkout scm
             }
         }
 
-        stage('Git Verification') {
+        stage('Verify Environment') {
             steps {
-                sh 'git --version'
+                sh '''
+                    echo "Checking tools..."
+                    git --version
+                    java -version
+                    docker --version
+                    export PATH=/usr/local/bin:$PATH
+                    aws --version
+                    aws sts get-caller-identity
+                '''
             }
         }
 
-        stage('Java Verification') {
+        stage('Build Docker Image') {
             steps {
-                sh 'java -version'
+                sh '''
+                    docker build -t thunderbird350-app:${BUILD_NUMBER} .
+                '''
             }
         }
 
-        stage('Docker Verification') {
+        stage('Login to AWS ECR') {
             steps {
-                sh 'docker --version'
-                sh 'docker ps'
+                sh '''
+                    export PATH=/usr/local/bin:$PATH
+
+                    aws ecr get-login-password \
+                    --region ${AWS_REGION} | docker login \
+                    --username AWS \
+                    --password-stdin ${ECR_REGISTRY}
+                '''
             }
         }
 
-        stage('Docker Build') {
+        stage('Push Image to ECR') {
             steps {
-                sh 'docker build -t thunderbird350-app:${BUILD_NUMBER} .'
-            }
-        }
+                sh '''
+                    docker tag thunderbird350-app:${BUILD_NUMBER} \
+                    ${ECR_REGISTRY}/${ECR_REPOSITORY}:${BUILD_NUMBER}
 
-        stage('Build Success') {
-            steps {
-                echo 'Thunderbird 350 Docker Image Built Successfully!'
+                    docker tag thunderbird350-app:${BUILD_NUMBER} \
+                    ${ECR_REGISTRY}/${ECR_REPOSITORY}:latest
+
+                    docker push ${ECR_REGISTRY}/${ECR_REPOSITORY}:${BUILD_NUMBER}
+
+                    docker push ${ECR_REGISTRY}/${ECR_REPOSITORY}:latest
+                '''
             }
         }
     }
 
     post {
         success {
-            echo 'BUILD SUCCESSFUL!'
+            echo 'Thunderbird 350 CI/CD pipeline completed successfully!'
         }
 
         failure {
-            echo 'BUILD FAILED!'
+            echo 'Pipeline failed. Check Jenkins console output.'
+        }
+
+        always {
+            sh '''
+                docker logout ${ECR_REGISTRY} || true
+            '''
         }
     }
 }
